@@ -90,6 +90,7 @@ def summarize(sol, p: ReactorParams, display: bool = True, *,
         "peak_method": "events" if getattr(sol, "y_events", None) is not None else "samples",
         "residence_time_s": residence_time,
         "product_outlet_mol_s": float(p.F * final[4]) if flowing else 0.0,
+        "net_product_mol_s": float(p.F * (final[4] - p.CP_in)) if flowing else 0.0,
     }
     metrics.update(_steady_state(sol, p, residence_time, *tolerances))
 
@@ -97,12 +98,14 @@ def summarize(sol, p: ReactorParams, display: bool = True, *,
         print("\n=== A + B <-> C -> I -> P com balanço de energia ===")
         print(f"Modo de operação: {metrics['mode']}")
         print(f"Tempo final: {metrics['time_final']:.1f} s")
-        print(f"Conversão aparente de A: {metrics['conversion_A']:.4f}")
+        value = f"{conversion:.2%}" if reference else "indefinida (referência nula)"
+        print(f"Conversão aparente de A: {value}")
         print(f"Temperatura máxima: {max_temperature:.2f} K em {time_max_temperature:.2f} s")
         print(f"Maior acúmulo de I: {max_I:.4e} mol/L em {time_max_I:.2f} s")
         if flowing:
             print(f"Tempo de residência: {residence_time:.2f} s")
             print(f"Vazão molar final de P na saída: {metrics['product_outlet_mol_s']:.4e} mol/s")
+            print(f"Saída menos entrada de P: {metrics['net_product_mol_s']:.4e} mol/s")
             status = {True: "atingido", False: "em transiente", None: "histórico insuficiente"}
             print(f"Regime permanente pelo critério de derivadas: {status[metrics['steady_state']]}")
         print("\nConstantes cinéticas na temperatura final:")

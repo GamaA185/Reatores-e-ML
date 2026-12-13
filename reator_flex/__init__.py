@@ -5,6 +5,9 @@ from .simulation import simulate
 from .balances import audit_balances
 from .reporting import summarize
 from .plotting import plot_results
+from .model import reactor_jacobian
+from .operation import (OperatingPoint, find_operating_points, for_target_temperature,
+                        heat_rates, rank_points, reached_point)
 
 __all__ = [
     "ReactorParams",
@@ -16,4 +19,11 @@ __all__ = [
     "audit_balances",
     "summarize",
     "plot_results",
+    "reactor_jacobian",
+    "OperatingPoint",
+    "find_operating_points",
+    "for_target_temperature",
+    "heat_rates",
+    "rank_points",
+    "reached_point",
 ]

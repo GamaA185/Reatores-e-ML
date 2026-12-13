@@ -20,7 +20,16 @@ pip install numpy matplotlib pandas scipy scikit-learn
 
 ## Como executar
 
-Cada arquivo pode ser executado diretamente. 
+Na raiz deste repositório, escolha um dos dois modelos independentes.
+
+| Estudo | Comando | O que observar |
+|---|---|---|
+| [Reator flexível](reator_flex/) | `python -m reator_flex.main` | Ajuste de temperatura, estabilidade e desempenho da rede A + B ⇌ C → I → P |
+| [Polimerização de estireno](cstr_estireno/) | `python -m cstr_estireno` | Perda de produção e excursão térmica em um segundo CSTR |
+
+Ambos aceitam `--sem-grafico` e `--help`. Para testar os modelos, rode `python -m unittest discover -s tests -v`.
+
+Os demais scripts independentes podem ser executados diretamente.
 Use algo como Google Colab ou Visual Studio Code para facilitar a sua vida!
 
 Os scripts imprimem resultados numéricos no terminal e, em geral, exibem gráficos com Matplotlib.

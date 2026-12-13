@@ -17,8 +17,9 @@ def plot_results(sol, p: ReactorParams, show: bool = True):
     axes[0].legend()
 
     axes[1].plot(t, temperature, color="tab:red", label="T")
-    axes[1].axhline(p.T_coolant, color="tab:blue", linestyle="--", label="T camisa")
-    if p.mode.upper() == "CSTR":
+    if p.UA > 0:
+        axes[1].axhline(p.T_coolant, color="tab:blue", linestyle="--", label="T camisa")
+    if p.mode.upper() == "CSTR" and p.F > 0:
         axes[1].axhline(p.T_in, color="0.3", linestyle=":", label="T entrada")
     axes[1].set(xlabel="Tempo (s)", ylabel="Temperatura (K)", title="Balanço de energia")
     axes[1].grid(alpha=0.3)

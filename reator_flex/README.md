@@ -12,7 +12,7 @@ python -m reator_flex.main
 python -m unittest discover -s tests -v
 ```
 
-A execução padrão gera o relatório do CSTR e os gráficos de concentração e temperatura. Para investigar uma batelada adiabática:
+A execução padrão gera o relatório e abre o painel do CSTR. Para investigar uma batelada adiabática:
 
 ```python
 from reator_flex import ReactorParams, audit_balances, simulate, summarize
@@ -22,6 +22,76 @@ sol = simulate(p, t_final=800, n_points=201)
 print(summarize(sol, p, display=False)["metrics"])
 print(audit_balances(sol, p))
 ```
+
+## Explorar a temperatura do CSTR
+
+![Painel de operação com geração e remoção de calor, partida e concentrações](painel.png)
+
+No painel, altere os campos e clique em **Recalcular**. Aceita ponto ou vírgula decimal. Use um backend interativo do Matplotlib para trabalhar com os campos. Para usar só o terminal, acrescente `--sem-grafico`.
+
+| Parâmetro em K | O que muda |
+|---|---|
+| `--t0` | Temperatura inicial do líquido. Pode mudar o regime atingido, sem alterar os pontos existentes. |
+| `--entrada` | Temperatura da alimentação contínua. |
+| `--camisa` | Temperatura constante do fluido de troca térmica. |
+| `--alvo` | Temperatura estacionária desejada no tanque. O programa calcula a camisa correspondente. Apague o alvo para voltar a editar a camisa. |
+| `--t-max` | Limite informado pelo usuário para avaliar os pontos e verificar o pico da trajetória. |
+
+```sh
+python -m reator_flex.main --t0 320 --entrada 330 --camisa 300
+python -m reator_flex.main --alvo 340 --t-max 345 --x-min 50
+python -m reator_flex.main --objetivo conversao --tempo 4000 --sem-grafico
+```
+
+Os limites são opcionais. `--x-min` recebe uma porcentagem de 0 a 100. Na API Python, `min_conversion` usa fração de 0 a 1.
+
+### O que significa “preferido”
+
+O programa filtra pontos instáveis, inconclusivos ou fora dos limites em regime. Entre os restantes, `--objetivo produto` maximiza a produção líquida de P, `F (CP − CP_in)`, em mol/s. As alternativas são `conversao`, que maximiza a conversão aparente de A, e `temperatura`, que escolhe o regime mais frio. Em empate exato, vale o primeiro na ordem crescente de T. Se nenhum ponto servir, o programa informa isso. A escolha vale para os parâmetros fixados, sem otimização de custo ou busca global sobre outras camisas.
+
+**Regime e partida são verificações distintas.** A tabela compara estados estacionários. A trajetória só é associada a um deles se satisfizer o critério de derivadas e coincidir com as seis variáveis do ponto. Mesmo com um ponto preferido, uma trajetória que exceda o limite de T exige revisão. A estabilidade local não garante segurança nem acessibilidade a partir de qualquer condição inicial.
+
+Por exemplo, o caso original tem um único ponto encontrado a 336,5415 K, com conversão de A de 49,42% e produção líquida de P de 0,11469 mol/s. A partida chega a 336,6551 K. Usar `--t-max 336.6` mostra a diferença entre um ponto que respeita o limite e uma partida que o ultrapassa. Esse limite serve apenas para demonstrar a lógica.
+
+### Cálculo dos estados estacionários
+
+Para cada temperatura, zeramos os cinco balanços molares. Sejam `x = r1/D`, `x2 = r2/D` e `x3 = r3/D`, em mol/L de alimentação. Então
+
+```text
+CA = CA_in − x                         CB = CB_in − x
+CC = D (CC_in + x)/(D + k2)            x2 = k2 CC / D
+CI = D (CI_in + x2)/(D + k3)           x3 = k3 CI / D
+CP = CP_in + x3
+x + k1r CC_in/(D+k2+k1r) = k1f (D+k2) (CA_in−x) (CB_in−x) / [D (D+k2+k1r)]
+```
+
+A última equação é quadrática. A forma racionalizada em `operation.py` mantém concentrações não negativas e admite reação líquida reversa. O cruzamento das duas potências em W fecha o balanço térmico.
+
+```text
+Qg = −F (dH1 x + dH2 x2 + dH3 x3)
+Qr = F rho_cp (T − T_in) + UA (T − T_coolant)
+T_coolant = T_alvo + [F rho_cp (T_alvo − T_in) − Qg(T_alvo)] / UA
+```
+
+A última linha só vale com UA positivo. Uma camisa mais quente que o tanque fornece calor. Para um alvo de 340 K, a camisa calculada é 352,006 K. A solução inversa não implementa um controlador e não avalia a disponibilidade física dessa utilidade.
+
+A busca padrão usa os limites estequiométricos das extensões e uma malha de 801 temperaturas. Refina mudanças de sinal por Brent e verifica extremos para localizar tangências. Confere as seis derivadas originais em cada raiz. Uma malha finita pode perder extremos muito próximos. Para investigar uma faixa, use `find_operating_points(p, bounds=(310, 370), samples=3201)`.
+
+Para classificar cada ponto, linearizamos as seis equações dinâmicas, com `dk/dT = k E/(R T²)`. A maior parte real dos autovalores da Jacobiana é comparada com a tolerância numérica `ε = 10⁻⁷ F/V` em s⁻¹. Abaixo de −ε indica estabilidade local, acima de ε indica instabilidade e a faixa intermediária é inconclusiva.
+
+### Validação externa ao caso original
+
+O [teste do exemplo 9.6.1](../tests/test_operation.py) usa o limite irreversível da primeira etapa (`k1r_ref=0`), com as etapas seguintes desligadas. Conta o par de produtos como uma unidade, o que preserva os balanços de A, B e energia desse exemplo. As constantes originais do simulador continuam inalteradas.
+
+| Ponto | T aproximada no livro (K) | T calculada (K) | Conversão de B calculada | Estabilidade local |
+|---|---:|---:|---:|---|
+| 1 | 314,2 | 314,551 | 7,66% | Estável |
+| 2 | 340,0 | 339,474 | 45,04% | Instável |
+| 3 | 368,8 | 368,689 | 88,87% | Estável |
+
+O livro estima as interseções graficamente. O teste usa as temperaturas arredondadas de 290 e 360 K, a conversão de 4,184 J/cal e o valor de R do pacote. As diferenças são menores que 0,6 K. A conversão tabulada pelo livro é a do reagente B.
+
+O [CSTR de estireno](../cstr_estireno/) tem sua própria cinética, seus próprios dados e seu próprio comando de execução.
 
 ## Hipóteses e unidades
 
@@ -74,7 +144,7 @@ Cada termo tem unidade J/s. A corrente aquece o líquido quando entra mais quent
 
 ### Equilíbrio da etapa reversível
 
-As constantes seguem Arrhenius em relação a `T_ref`. No equilíbrio **da etapa 1**, `CC/(CA CB) = Kc = k1f/k1r` (L/mol). Para a solução ideal, com estado padrão de concentração fixo e entalpia constante, a dependência térmica segue:
+As constantes seguem Arrhenius em relação a `T_ref`. Com retorno ativo, no equilíbrio **da etapa 1**, `CC/(CA CB) = Kc = k1f/k1r` (L/mol). Para a solução ideal, com estado padrão de concentração fixo e entalpia constante, a dependência térmica segue:
 
 ```text
 ln[Kc(T)/Kc(T_ref)] = (dH1/R) (1/T_ref − 1/T)
@@ -112,5 +182,6 @@ No CSTR com vazão positiva, o relatório calcula a conversão aparente de A em 
 Paginação impressa nas edições consultadas; o número entre parênteses indica a página do arquivo PDF, contando a capa.
 
 1. Charles G. Hill Jr., *An Introduction to Chemical Engineering Kinetics & Reactor Design*. §2.5, p. 10 (PDF 19), dependência térmica do equilíbrio. §10.1, p. 350 (PDF 359), primeira lei com acúmulo em volume de controle. §10.2, pp. 352–353 (PDF 361–362), batelada incompressível. §10.3, p. 357 (PDF 366), CSTR com reações múltiplas.
-2. Mark E. Davis e Robert J. Davis, *Fundamentals of Chemical Reaction Engineering*. §§3.2–3.3, pp. 65 e 71 (PDF 81 e 87), balanços molares. §9.3, p. 291, eq. 9.3.11 (PDF 307), balanço térmico com camisa na batelada. §9.5, p. 303, eq. 9.5.1 (PDF 319), limite estacionário do CSTR.
+2. Mark E. Davis e Robert J. Davis, *Fundamentals of Chemical Reaction Engineering*. §§3.2–3.3, pp. 65 e 71 (PDF 81 e 87), balanços molares. §9.3, p. 291, eq. 9.3.11 (PDF 307), balanço térmico com camisa na batelada. §9.5, p. 303, eq. 9.5.1 (PDF 319), limite estacionário do CSTR. §9.6, pp. 305–309 (PDF 321–325), eq. 9.6.6, figuras 9.6.2–9.6.3 e exemplo 9.6.1, multiplicidade e estabilidade.
 3. A. R. Secchi e E. C. Biscaia Jr., *Métodos Numéricos para Engenheiros Químicos – Algoritmos e Aplicações*, 2020, §§7.4–7.5, pp. 214–217 (mesma paginação no PDF), integração de sistemas de EDOs, BDF e rigidez.
+4. MIT, [10.34, solução da prova 1](https://web.mit.edu/10.34/www/F2002_10x34_exam1_soln.pdf), análise local por autovalores.

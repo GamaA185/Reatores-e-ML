@@ -87,10 +87,12 @@ class ReactorParams:
         )
         if any(value < 0 for value in concentrations):
             raise ValueError("As concentrações não podem ser negativas.")
-        if self.k1f_ref <= 0 or self.k1r_ref <= 0:
-            raise ValueError("A etapa reversível requer k1f_ref e k1r_ref positivos.")
+        if self.k1f_ref <= 0 or self.k1r_ref < 0:
+            raise ValueError("Use k1f_ref positivo e k1r_ref não negativo (zero desativa a volta).")
         if self.k2_ref < 0 or self.k3_ref < 0:
             raise ValueError("k2_ref e k3_ref devem ser não negativos.")
+        if not isfinite(self.E1f - self.dH1):
+            raise ValueError("A energia de ativação reversa deve ser finita.")
         if min(self.E1f, self.E2, self.E3, self.E1f - self.dH1) < 0:
             raise ValueError("As energias de ativação devem ser não negativas.")
         if self.E1r is not None and not isclose(self.E1r, self.E1f - self.dH1, abs_tol=1e-8):
@@ -103,13 +105,19 @@ def arrhenius(k_ref: float, E: float, T: float, T_ref: float) -> float:
         raise ValueError("Os parâmetros de Arrhenius devem ser finitos.")
     if k_ref < 0 or E < 0 or T <= 0 or T_ref <= 0:
         raise ValueError("k_ref e E devem ser não negativos e T e T_ref positivas (K).")
-    if k_ref == 0:
-        return 0.0
-    return k_ref * exp((E / R) * (1.0 / T_ref - 1.0 / T))
+    if k_ref == 0 or E == 0 or T == T_ref:
+        return k_ref
+    try:
+        value = k_ref * exp((E / R) * (1.0 / T_ref - 1.0 / T))
+    except OverflowError as exc:
+        raise ValueError("Arrhenius excedeu a faixa numérica. Confira T e as unidades.") from exc
+    if not isfinite(value):
+        raise ValueError("Constante cinética não finita. Confira T e as unidades.")
+    return value
 
 
 def kinetic_constants(T: float, p: ReactorParams) -> dict[str, float]:
-    """O quociente k1f/k1r [L/mol] obedece a van 't Hoff com dH1 constante."""
+    """Com retorno ativo, k1f/k1r [L/mol] obedece a van 't Hoff."""
     return {
         "k1f": arrhenius(p.k1f_ref, p.E1f, T, p.T_ref),
         "k1r": arrhenius(p.k1r_ref, p.E1f - p.dH1, T, p.T_ref),
@@ -148,3 +156,26 @@ def reactor_rhs(_t, y, p: ReactorParams):
         derivatives += dilution * (feed - state)
 
     return derivatives
+
+
+def reactor_jacobian(y, p: ReactorParams):
+    """Jacobiana das seis EDOs, inclusive a realimentação térmica de Arrhenius."""
+    _, _, _, k = reaction_rates(y, p)
+    a, b, c, i, _, t = y
+    kf, kr, k2, k3 = (k[key] for key in ("k1f", "k1r", "k2", "k3"))
+    # Linhas = reações. Colunas = A, B, C, I, P e T.
+    gradients = np.array([
+        [kf*b, kf*a, -kr, 0, 0, kf*a*b*p.E1f - kr*c*(p.E1f - p.dH1)],
+        [0, 0, k2, 0, 0, k2*c*p.E2],
+        [0, 0, 0, k3, 0, k3*i*p.E3],
+    ], dtype=float)
+    gradients[:, 5] /= R * t**2
+    sources = np.array([
+        [-1, 0, 0], [-1, 0, 0], [1, -1, 0], [0, 1, -1], [0, 0, 1],
+        [-p.dH1/p.rho_cp, -p.dH2/p.rho_cp, -p.dH3/p.rho_cp],
+    ])
+    jac = sources @ gradients
+    if p.mode.upper() == "CSTR":
+        jac -= (p.F / p.V) * np.eye(6)
+    jac[5, 5] -= p.UA / (p.rho_cp * p.V)
+    return jac
